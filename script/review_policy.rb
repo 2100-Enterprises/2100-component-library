@@ -6,12 +6,14 @@ require "time"
 class ReviewPolicy
   REVIEWED = "human-reviewed".freeze
   HOLD = "do-not-auto-merge".freeze
-  # lib/, config/ and app/javascript/ run inside a consumer's boot, build or browser, and the
-  # rest decides what CI checks and what the gem depends on. Anything else stays on
-  # development until a person releases it.
+  # lib/, config/ and app/javascript/ run inside a consumer's boot, build or browser. CLAUDE.md
+  # and .claude/ decide what an agent is told and allowed. The rest decides what CI checks and
+  # what the gem depends on. Anything else stays on development until a person releases it.
   SENSITIVE = %r{\A(?:
+    \.claude/ |
     \.github/ |
     \.rubocop\.yml\z |
+    CLAUDE\.md\z |
     Gemfile\z |
     LICENSE\z |
     Rakefile\z |

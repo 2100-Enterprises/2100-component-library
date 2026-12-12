@@ -7,8 +7,9 @@
 /log/
 .DS_Store
 
-# ignore Claude
-.claude/
+# Claude: settings.json is shared, everything else (worktrees, local skill adapters) stays local
+.claude/*
+!.claude/settings.json
 
 # Ignore JetBrains
 .idea/
