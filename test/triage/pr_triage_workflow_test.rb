@@ -31,17 +31,28 @@ class PrTriageWorkflowTest < Minitest::Test
 
   def test_grants_nothing_by_default
     assert_equal({}, workflow.fetch("permissions"))
-    assert_equal({"contents" => "read", "issues" => "write", "pull-requests" => "write"}, jobs.dig("human_review", "permissions"))
+    assert_equal({"checks" => "write", "contents" => "read", "issues" => "write", "pull-requests" => "write"}, jobs.dig("human_review", "permissions"))
     assert_equal({"contents" => "write", "issues" => "write", "pull-requests" => "write"}, jobs.dig("advance", "permissions"))
   end
 
-# A stacked PR retargeted to development has to be checked again, or its skipped check
-# stays green.
-def test_rechecks_a_pr_retargeted_to_development
-  assert_includes workflow.dig(true, "pull_request_target", "types"), "edited"
-end
+  # A stacked PR retargeted to development has to be checked again.
+  def test_rechecks_a_pr_retargeted_to_development
+    assert_includes workflow.dig(true, "pull_request_target", "types"), "edited"
+    assert_includes jobs.dig("human_review", "if"), "github.event.changes.base"
+  end
 
-def test_passes_the_event_action_to_the_check
+  # The job skips events that can't change the answer, and GitHub counts a skipped job as
+  # passing, so the required check is one the script posts, not the job's own name.
+  def test_no_job_is_named_after_the_required_check
+    refute_includes jobs.values.map { |job| job["name"] }, "Human review"
+  end
+
+  def test_rechecks_when_a_review_or_hold_label_changes
+    condition = jobs.dig("human_review", "if")
+    %w[human-reviewed do-not-auto-merge synchronize].each { |word| assert_includes condition, word }
+  end
+
+  def test_passes_the_event_action_to_the_check
     step = jobs.dig("human_review", "steps").last
     assert_equal "${{ github.event.action }}", step.dig("env", "EVENT_ACTION")
   end

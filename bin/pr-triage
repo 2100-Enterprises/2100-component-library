@@ -5,8 +5,14 @@
 #   bin/pr-triage advance   CI passed on HEAD_SHA. A sensitive PR waits for a person.
 #                           A PR labelled do-not-auto-merge stays as it is. Any other PR
 #                           is marked ready and merged, and its branch is deleted.
-#   bin/pr-triage check     Fails while PR_NUMBER is on hold or needs a person's review.
+#   bin/pr-triage check     Posts the Human review check on PR_NUMBER's head: failure while
+#                           it's on hold or needs a person's review, success otherwise.
 #                           EVENT_ACTION=synchronize also takes off an earlier review.
+#
+# Human review is a check run this script posts, not the name of the job that runs it. The
+# workflow skips events that can't change the answer, and GitHub counts a skipped job as
+# passing, so a job named Human review would turn green without a review. A new commit has
+# no Human review check until this posts one, so it can't merge in between.
 #
 # Anything it can't confirm counts as sensitive, or stops with nothing merged.
 require "uri"
@@ -15,6 +21,8 @@ require_relative "../script/review_policy"
 class PullRequestTriage
   NEEDED = "needs-human-review".freeze
   BASE = "development".freeze
+  # The development ruleset requires this check from GitHub Actions, which is whose token posts it.
+  CHECK = "Human review".freeze
 
   def initialize(repository:)
     @repository = repository
@@ -40,18 +48,36 @@ class PullRequestTriage
     pushed = action == "synchronize"
     remove_label(pull_request, ReviewPolicy::REVIEWED) if pushed
 
-    raise ReviewPolicy::Stop, "PR ##{number} has the #{ReviewPolicy::HOLD} label. Remove it to merge." if @policy.held?(pull_request)
-
-    paths = sensitive_paths(pull_request)
-    return puts("PR ##{number} needs no human review.") if paths.empty?
-
-    raise ReviewPolicy::Stop, "PR ##{number} changes #{paths.join(", ")}. Review it and add the #{ReviewPolicy::REVIEWED} label." if pushed || !reviewed?(pull_request)
-
-    remove_label(pull_request, NEEDED)
-    puts "PR ##{number} has been reviewed."
+    report(pull_request, *verdict(pull_request, pushed))
   end
 
   private
+
+  # The Human review conclusion, and the message that explains it.
+  def verdict(pull_request, pushed)
+    number = pull_request.fetch("number")
+    return ["failure", "PR ##{number} has the #{ReviewPolicy::HOLD} label. Remove it to merge."] if @policy.held?(pull_request)
+
+    paths = sensitive_paths(pull_request)
+    return ["success", "PR ##{number} needs no human review."] if paths.empty?
+
+    if pushed || !reviewed?(pull_request)
+      return ["failure", "PR ##{number} changes #{paths.join(", ")}. Review it and add the #{ReviewPolicy::REVIEWED} label."]
+    end
+
+    remove_label(pull_request, NEEDED)
+    ["success", "PR ##{number} has been reviewed."]
+  end
+
+  def report(pull_request, conclusion, message)
+    @policy.gh(
+      "-X", "POST", "-f", "name=#{CHECK}", "-f", "head_sha=#{pull_request.dig("head", "sha")}",
+      "-f", "status=completed", "-f", "conclusion=#{conclusion}",
+      "-f", "output[title]=#{(conclusion == "success") ? "Clear" : "Needs a person"}", "-f", "output[summary]=#{message}",
+      "repos/#{@repository}/check-runs"
+    )
+    puts "#{CHECK}: #{conclusion}. #{message}"
+  end
 
   # A newer push has its own CI run, so only the PR still on this commit moves. Stacked PRs
   # wait until they target development, and a fork never merges itself.
