@@ -1,6 +1,7 @@
 require "test_helper"
 require "fileutils"
 require "selenium-webdriver"
+require "capybara/selenium/driver"
 
 module ComponentLibrary2100
   # The page a system test drives. `/` renders the ERB a test passes to `render_page`, inside a
@@ -128,6 +129,23 @@ Capybara.register_driver :headless_chrome do |app|
   options.add_option("goog:loggingPrefs", {browser: "ALL"})
   Capybara::Selenium::Driver.new(app, browser: :chrome, options: options)
 end
+
+# Capybara 3.40 ends ChromeDriver#reset! by clearing cookies and local storage for origin "*",
+# which Chrome 158 rejects as an invalid URL, so every test errors in teardown. This clears the
+# cookies outright and the storage for the test server's origin, the only one a test visits.
+# Remove it once a Capybara release stops passing "*".
+module ClearStorageForServerOrigin
+  private
+
+  def execute_cdp(cmd, params = {})
+    return super unless cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
+
+    super("Network.clearBrowserCookies")
+    server = Capybara.current_session.server
+    super(cmd, params.merge(origin: server.base_url)) if server
+  end
+end
+Capybara::Selenium::Driver::ChromeDriver.prepend(ClearStorageForServerOrigin)
 
 Capybara.app = ComponentLibrary2100::SystemTestApp.new
 Capybara.server = :puma, {Silent: true}
