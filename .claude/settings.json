@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge *)",
+      "Bash(gh pr edit * --add-label *)",
+      "Bash(gh pr edit * --remove-label *)",
+      "Bash(gh label *)",
+      "Bash(gem push *)",
+      "Bash(git push * development)",
+      "Bash(git push * HEAD:development)"
+    ]
+  }
+}

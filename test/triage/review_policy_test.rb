@@ -3,9 +3,11 @@ require_relative "../../script/review_policy"
 
 class ReviewPolicyTest < Minitest::Test
   SENSITIVE = %w[
+    .claude/settings.json
     .github/dependabot.yml
     .github/workflows/ci.yml
     .rubocop.yml
+    CLAUDE.md
     Gemfile
     LICENSE
     Rakefile
