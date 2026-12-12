@@ -1,7 +1,7 @@
 name: CI
 
-# PRs run on their merge result. weekly.yml calls this workflow too, and a later release
-# workflow will, so everything that ships passes the same checks.
+# PRs run on their merge result. weekly.yml and release.yml call this workflow too, so
+# everything that ships passes the same checks.
 on:
   pull_request:
   workflow_call:

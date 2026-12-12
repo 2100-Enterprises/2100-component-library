@@ -79,11 +79,17 @@ class PrTriageTest < Minitest::Test
     assert status.success?, output
   end
 
-  def assert_check_fails(message, environment = {})
+  # The job succeeds either way. The answer is the Human review check run it posts.
+  def assert_check(conclusion, message, environment = {})
     output, status = triage("check", environment)
-    refute status.success?, output
-    assert_includes output, message
+    assert status.success?, output
+    posted = calls.grep(/check-runs\z/)
+    assert_equal 1, posted.size, output
+    assert_includes posted.first, "-f name=Human review -f head_sha=#{HEAD} -f status=completed -f conclusion=#{conclusion} "
+    assert_includes posted.first, message
   end
+
+  def other_calls = calls.grep_v(/check-runs\z/)
 
   def test_merges_a_harmless_draft
     pull_request
@@ -170,42 +176,49 @@ class PrTriageTest < Minitest::Test
 
   def test_check_passes_a_harmless_pr
     pull_request
-    output, status = triage("check")
-    assert status.success?, output
-    assert_empty calls
+    assert_check "success", "needs no human review"
+    assert_empty other_calls
   end
 
   def test_check_fails_a_sensitive_pr_and_names_the_paths
     pull_request(paths: [SENSITIVE])
-    assert_check_fails SENSITIVE
+    assert_check "failure", SENSITIVE
   end
 
   def test_check_fails_when_the_label_came_before_the_last_commit
     pull_request(paths: [SENSITIVE], labels: ["human-reviewed"], events: [labeled(BEFORE_COMMIT)])
-    assert_check_fails "Review it"
+    assert_check "failure", "Review it"
   end
 
   def test_check_fails_when_a_bot_added_the_label
     pull_request(paths: [SENSITIVE], labels: ["human-reviewed"], events: [labeled(AFTER_COMMIT, type: "Bot")])
-    assert_check_fails "Review it"
+    assert_check "failure", "Review it"
   end
 
   def test_check_passes_a_reviewed_pr_and_takes_off_needs_human_review
     pull_request(paths: [SENSITIVE], labels: %w[needs-human-review human-reviewed], events: [labeled(AFTER_COMMIT)])
-    output, status = triage("check")
-    assert status.success?, output
-    assert_equal [REMOVE_NEEDED], calls
+    assert_check "success", "has been reviewed"
+    assert_equal [REMOVE_NEEDED], other_calls
   end
 
   # A backdated commit looks older than the label, so the date alone can't be trusted.
   def test_a_push_removes_the_review_even_with_a_backdated_commit
     pull_request(paths: [SENSITIVE], labels: ["human-reviewed"], events: [labeled(AFTER_COMMIT)])
-    assert_check_fails "Review it", "EVENT_ACTION" => "synchronize"
-    assert_equal [REMOVE_REVIEWED], calls
+    assert_check "failure", "Review it", "EVENT_ACTION" => "synchronize"
+    assert_equal [REMOVE_REVIEWED], other_calls
   end
 
   def test_check_fails_a_held_pr_even_if_its_harmless
     pull_request(labels: ["do-not-auto-merge"])
-    assert_check_fails "do-not-auto-merge"
+    assert_check "failure", "do-not-auto-merge"
+  end
+
+  # With no Human review check on the commit, the ruleset still stops the merge.
+  def test_check_posts_nothing_when_github_cant_list_the_files
+    pull_request
+    @responses.delete("repos/#{REPOSITORY}/pulls/1/files?per_page=100")
+    _output, status = triage("check")
+    refute status.success?
+    assert_empty calls
   end
 end

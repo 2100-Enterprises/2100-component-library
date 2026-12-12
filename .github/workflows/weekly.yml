@@ -38,3 +38,33 @@ jobs:
           else
             gh issue create --title "$TITLE" --body "A fresh install against the latest allowed gems failed: $RUN_URL"
           fi
+
+  # Review labels posts the required Human review check. If GitHub refuses to start PR triage,
+  # for example because the Actions policy stops allowing pull_request_target, no PR can merge
+  # and nothing else says why.
+  triage:
+    name: Check PR triage starts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: PR triage can't start
+    steps:
+      - run: |
+          since="$(date -u -d '8 days ago' +%Y-%m-%d)"
+          failures="$(gh run list --workflow pr-triage.yml --created ">=$since" --limit 100 --json conclusion,url \
+            --jq '[.[] | select(.conclusion == "startup_failure") | .url]')"
+          count="$(jq length <<<"$failures")"
+          [ "$count" -gt 0 ] || exit 0
+
+          body="$count PR triage runs in the last week failed to start, so Human review can't report and no PR can merge. Latest: $(jq -r '.[0]' <<<"$failures")"
+          number="$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi
