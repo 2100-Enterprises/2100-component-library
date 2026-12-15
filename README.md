@@ -620,3 +620,5 @@ Carousel.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+<!-- gate test: docs-only, will be closed -->
