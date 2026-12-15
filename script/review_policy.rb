@@ -29,6 +29,42 @@ class ReviewPolicy
 
   Stop = Class.new(StandardError)
 
+  CODEOWNERS = File.expand_path("../.github/CODEOWNERS", __dir__).freeze
+
+  # The patterns in CODEOWNERS, which decide whose review GitHub requires. Only anchored
+  # patterns are allowed: an exact file, a directory ending in /, or a * glob within one
+  # segment. Anything else raises, because a pattern GitHub reads differently from this could
+  # leave a file unowned.
+  def self.owned_patterns(path = CODEOWNERS)
+    File.readlines(path, chomp: true).filter_map do |line|
+      pattern = line.strip.split.first
+      next if pattern.nil? || pattern.start_with?("#")
+
+      anchored_pattern(path, pattern)
+    end
+  end
+
+  def self.anchored_pattern(path, pattern)
+    raise Stop, "#{path}: #{pattern} isn't anchored. Start it with /." unless pattern.start_with?("/")
+    raise Stop, "#{path}: #{pattern} globs below the top level or across segments." if pattern.include?("**") || (pattern.include?("*") && pattern.count("/") > 1)
+
+    pattern.delete_prefix("/")
+  end
+
+  def self.owned?(file, patterns = owned_patterns)
+    patterns.any? do |pattern|
+      if pattern.end_with?("/")
+        file.start_with?(pattern)
+      else
+        File.fnmatch(pattern, file, File::FNM_PATHNAME | File::FNM_DOTMATCH)
+      end
+    end
+  end
+
+  def self.owned(paths, patterns = owned_patterns)
+    paths.select { |file| owned?(file, patterns) }
+  end
+
   def initialize(repository)
     @repository = repository
   end

@@ -9,5 +9,17 @@
       "Bash(git push * development)",
       "Bash(git push * HEAD:development)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.local/share/2100-agent/bin/agent-identity-hook"
+          }
+        ]
+      }
+    ]
   }
 }

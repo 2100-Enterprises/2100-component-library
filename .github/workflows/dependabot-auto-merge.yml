@@ -1,0 +1,41 @@
+# Turns on GitHub's auto-merge for Dependabot's pull requests. GitHub then merges one once the
+# development ruleset is satisfied: CI for any PR, and a code owner's approval for one that
+# changes an owned path, which every Dependabot PR here does.
+#
+# It uses the agent GitHub App's token rather than GITHUB_TOKEN, because a merge made with
+# GITHUB_TOKEN starts no workflows. AGENT_APP_ID and AGENT_APP_PRIVATE_KEY are Dependabot
+# secrets: a pull_request run that Dependabot starts can't read Actions secrets.
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  enable:
+    name: Enable auto-merge
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ secrets.AGENT_APP_ID }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          # Auto-merge needs contents and pull requests, for this repository only. GitHub also
+          # refuses an App merge that changes .github/workflows/, which Dependabot's action
+          # bumps do, without workflows.
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Enable auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --merge "$PR_URL"

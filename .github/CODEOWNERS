@@ -1,0 +1,25 @@
+# Changes to these paths need an approving review from a code owner before they merge, once
+# the development ruleset requires code owner review. Everything else merges when CI passes.
+#
+# This repeats ReviewPolicy::SENSITIVE in script/review_policy.rb, and
+# test/triage/review_policy_test.rb fails if the two drift apart. Whether to narrow lib/,
+# config/ and app/javascript/ is still an open decision.
+#
+# Use only anchored patterns: an exact file, a directory ending in /, or a * glob within one
+# segment. ReviewPolicy reads this file and refuses anything else.
+
+/.claude/ @the-codetrane
+/.github/ @the-codetrane
+/.rubocop.yml @the-codetrane
+/CLAUDE.md @the-codetrane
+/Gemfile @the-codetrane
+/LICENSE @the-codetrane
+/Rakefile @the-codetrane
+/SECURITY.md @the-codetrane
+/app/javascript/ @the-codetrane
+/bin/ @the-codetrane
+/config/ @the-codetrane
+/gemfiles/ @the-codetrane
+/lib/ @the-codetrane
+/script/ @the-codetrane
+/*.gemspec @the-codetrane
