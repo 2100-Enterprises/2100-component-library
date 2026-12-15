@@ -1,8 +1,9 @@
 # Publishes a tag and GitHub Release when the version changes. See bin/release.
 name: Release
 
-# version.rb is sensitive, so a person merges every bump, and that merge fires this push.
-# Start it by hand to retry a release that failed.
+# version.rb is owned in CODEOWNERS, so a code owner approves every bump, and its merge fires
+# this push. bin/review-audit checks that every owned change since the last release was
+# approved before anything is published. Start it by hand to retry a release that failed.
 on:
   push:
     branches: [development]
@@ -18,9 +19,31 @@ jobs:
     if: github.ref == 'refs/heads/development'
     uses: ./.github/workflows/ci.yml
 
+  audit:
+    name: Review audit
+    if: github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Reads history, PRs and their reviews.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        with:
+          ruby-version: "3.4"
+      - name: Check owned changes were approved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bin/review-audit
+
   release:
     name: Publish
-    needs: ci
+    needs: [ci, audit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # One release at a time, and never cancel one partway through.

@@ -39,29 +39,34 @@ jobs:
             gh issue create --title "$TITLE" --body "A fresh install against the latest allowed gems failed: $RUN_URL"
           fi
 
-  # Review labels posts the required Human review check. If GitHub refuses to start PR triage,
-  # for example because the Actions policy stops allowing pull_request_target, no PR can merge
-  # and nothing else says why.
-  triage:
-    name: Check PR triage starts
+  # The development ruleset is what makes a code owner approve owned changes before they merge.
+  # It was once turned off and nothing said so. This opens an issue when development lacks a
+  # required code-owner review that a push dismisses, or the required CI passed check.
+  ruleset:
+    name: Check development is protected
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: read
+      contents: read
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TITLE: PR triage can't start
+      TITLE: Development isn't protected
+      # Prints what's missing, one line each, or nothing. test/triage/weekly_workflow_test.rb
+      # runs this filter against sample rules.
+      MISSING: >-
+        [.[] | select(.type == "pull_request") | .parameters] as $reviews |
+        [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] as $checks |
+        (if any($reviews[]; .require_code_owner_review == true and .dismiss_stale_reviews_on_push == true) then empty
+         else "a required code-owner review that a push dismisses" end),
+        (if any($checks[]; . == "CI passed") then empty else "the required CI passed check" end)
     steps:
       - run: |
-          since="$(date -u -d '8 days ago' +%Y-%m-%d)"
-          failures="$(gh run list --workflow pr-triage.yml --created ">=$since" --limit 100 --json conclusion,url \
-            --jq '[.[] | select(.conclusion == "startup_failure") | .url]')"
-          count="$(jq length <<<"$failures")"
-          [ "$count" -gt 0 ] || exit 0
+          missing="$(gh api "repos/$GH_REPO/rules/branches/development" --jq "$MISSING")"
+          [ -n "$missing" ] || exit 0
 
-          body="$count PR triage runs in the last week failed to start, so Human review can't report and no PR can merge. Latest: $(jq -r '.[0]' <<<"$failures")"
+          body="The rules on development are missing $(paste -sd ';' <<<"$missing" | sed 's/;/ and /g'), so changes to CODEOWNERS paths can merge without a code owner's approval. Check the Protect development ruleset."
           number="$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "$body"

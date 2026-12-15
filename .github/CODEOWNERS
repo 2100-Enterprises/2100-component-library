@@ -1,8 +1,8 @@
-# Changes to these paths need an approving review from a code owner before they merge, once
-# the development ruleset requires code owner review. Everything else merges when CI passes.
-#
-# This repeats ReviewPolicy::SENSITIVE in script/review_policy.rb, and
-# test/triage/review_policy_test.rb fails if the two drift apart. Whether to narrow lib/,
+# Changes to these paths need a code owner's approval of the PR's last commit before they
+# merge: the development ruleset requires it, and bin/review-audit checks it again before a
+# release. Everything else merges when CI passes. lib/, config/ and app/javascript/ run inside
+# a consumer's boot, build or browser; .claude/ and CLAUDE.md decide what an agent is told and
+# allowed; the rest decides what CI checks and what the gem depends on. Whether to narrow lib/,
 # config/ and app/javascript/ is still an open decision.
 #
 # Use only anchored patterns: an exact file, a directory ending in /, or a * glob within one

@@ -1,48 +1,37 @@
-# What counts as a sensitive change, and whether a person has reviewed one. Used by bin/pr-triage.
+# What counts as a high-stakes change, and whether its code owner approved it. CODEOWNERS is
+# the list, and GitHub enforces it: the development ruleset requires a code owner's approval
+# before a PR that changes an owned path can merge, and a push dismisses that approval. This
+# reads the same file so bin/review-audit can check the result again before a release.
 require "json"
 require "open3"
-require "time"
 
 class ReviewPolicy
-  REVIEWED = "human-reviewed".freeze
-  HOLD = "do-not-auto-merge".freeze
-  # lib/, config/ and app/javascript/ run inside a consumer's boot, build or browser. CLAUDE.md
-  # and .claude/ decide what an agent is told and allowed. The rest decides what CI checks and
-  # what the gem depends on. Anything else stays on development until a person releases it.
-  SENSITIVE = %r{\A(?:
-    \.claude/ |
-    \.github/ |
-    \.rubocop\.yml\z |
-    CLAUDE\.md\z |
-    Gemfile\z |
-    LICENSE\z |
-    Rakefile\z |
-    SECURITY\.md\z |
-    app/javascript/ |
-    bin/ |
-    config/ |
-    gemfiles/ |
-    lib/ |
-    script/ |
-    [^/]+\.gemspec\z
-  )}x
-
   Stop = Class.new(StandardError)
 
   CODEOWNERS = File.expand_path("../.github/CODEOWNERS", __dir__).freeze
 
-  # The patterns in CODEOWNERS, which decide whose review GitHub requires. Only anchored
-  # patterns are allowed: an exact file, a directory ending in /, or a * glob within one
-  # segment. Anything else raises, because a pattern GitHub reads differently from this could
-  # leave a file unowned.
-  def self.owned_patterns(path = CODEOWNERS)
-    File.readlines(path, chomp: true).filter_map do |line|
-      pattern = line.strip.split.first
-      next if pattern.nil? || pattern.start_with?("#")
+  # One CODEOWNERS line: the pattern, without its leading /, and the logins it names, without @.
+  Rule = Struct.new(:pattern, :owners) do
+    def match?(file)
+      return file.start_with?(pattern) if pattern.end_with?("/")
 
-      anchored_pattern(path, pattern)
+      File.fnmatch(pattern, file, File::FNM_PATHNAME | File::FNM_DOTMATCH)
     end
   end
+
+  # Only anchored patterns are allowed: an exact file, a directory ending in /, or a * glob
+  # within one segment. Anything else raises, because a pattern GitHub reads differently from
+  # this could leave a file unowned.
+  def self.rules(path = CODEOWNERS)
+    File.readlines(path, chomp: true).filter_map do |line|
+      pattern, *owners = line.strip.split
+      next if pattern.nil? || pattern.start_with?("#")
+
+      Rule.new(anchored_pattern(path, pattern), owners.map { |owner| owner.delete_prefix("@") })
+    end
+  end
+
+  def self.owned_patterns(path = CODEOWNERS) = rules(path).map(&:pattern)
 
   def self.anchored_pattern(path, pattern)
     raise Stop, "#{path}: #{pattern} isn't anchored. Start it with /." unless pattern.start_with?("/")
@@ -52,40 +41,46 @@ class ReviewPolicy
   end
 
   def self.owned?(file, patterns = owned_patterns)
-    patterns.any? do |pattern|
-      if pattern.end_with?("/")
-        file.start_with?(pattern)
-      else
-        File.fnmatch(pattern, file, File::FNM_PATHNAME | File::FNM_DOTMATCH)
-      end
-    end
+    patterns.any? { |pattern| Rule.new(pattern, []).match?(file) }
   end
 
   def self.owned(paths, patterns = owned_patterns)
     paths.select { |file| owned?(file, patterns) }
   end
 
-  def initialize(repository)
+  # Who owns a file: as in GitHub, the last matching line decides. Nil when no line matches.
+  def self.owners_of(file, rules = self.rules)
+    rules.reverse.find { |rule| rule.match?(file) }&.owners
+  end
+
+  def initialize(repository, rules: self.class.rules)
     @repository = repository
+    @rules = rules
   end
 
-  def sensitive(paths)
-    paths.grep(SENSITIVE)
+  def owned(paths) = paths.select { |file| self.class.owners_of(file, @rules) }
+
+  # True when every owned path the PR changes has an approval, on the PR's last commit, from
+  # one of that path's owners. A login is read only from a user's latest decisive review, so
+  # a dismissed approval, or changes requested after it, doesn't count. A team owner can't be
+  # checked here, so a path that only a team owns never counts as approved.
+  def approved?(pull_request)
+    paths = owned(changed_paths(pull_request))
+    return true if paths.empty?
+
+    approvers = approvers(pull_request)
+    paths.all? { |file| self.class.owners_of(file, @rules).intersect?(approvers) }
   end
 
-  def held?(pull_request)
-    labeled?(pull_request, HOLD)
-  end
+  # A rename out of an owned path counts. GitHub lists at most 3,000 files, so a shorter list
+  # than the PR's own count can't be trusted.
+  def changed_paths(pull_request)
+    number = pull_request.fetch("number")
+    files = paginated("pulls/#{number}/files?per_page=100")
+    expected = pull_request["changed_files"] || api("pulls/#{number}").fetch("changed_files")
+    raise Stop, "PR ##{number} changes more files than GitHub will list." if files.size != expected
 
-  # The label has to come after the last commit, so a later push can't ride on an old review.
-  # A commit's date is whatever its author says, so bin/pr-triage also takes the label off on
-  # every push.
-  def reviewed?(pull_request, last_commit_at:)
-    return false unless labeled?(pull_request, REVIEWED)
-
-    labeled_at = last_labeled_at(pull_request.fetch("number"))
-
-    !labeled_at.nil? && labeled_at > last_commit_at
+    files.flat_map { |file| [file["filename"], file["previous_filename"]].compact }
   end
 
   def api(path)
@@ -109,14 +104,20 @@ class ReviewPolicy
 
   private
 
-  def labeled?(pull_request, name)
-    pull_request.fetch("labels").any? { |label| label["name"] == name }
+  DECISIVE = %w[APPROVED CHANGES_REQUESTED DISMISSED].freeze
+
+  def approvers(pull_request)
+    head = pull_request.dig("head", "sha") || raise(Stop, "PR ##{pull_request["number"]} has no head commit.")
+
+    latest_decisions(pull_request.fetch("number"))
+      .select { |_, review| review["state"] == "APPROVED" && review["commit_id"] == head }
+      .keys
   end
 
-  def last_labeled_at(number)
-    labeled = paginated("issues/#{number}/events?per_page=100")
-      .select { |event| event["event"] == "labeled" && event.dig("label", "name") == REVIEWED && event.dig("actor", "type") == "User" }
-
-    labeled.map { |event| Time.iso8601(event.fetch("created_at")) }.max
+  # Each person's latest approval, request for changes or dismissal, by login. Bots don't count.
+  def latest_decisions(number)
+    paginated("pulls/#{number}/reviews?per_page=100")
+      .select { |review| DECISIVE.include?(review["state"]) && review.dig("user", "type") == "User" }
+      .to_h { |review| [review.dig("user", "login"), review] }
   end
 end
