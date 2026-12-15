@@ -1,6 +1,6 @@
 #!/usr/bin/env ruby
 # Publishes the version in version.rb as a tag and GitHub Release, from
-# .github/workflows/release.yml. version.rb is a sensitive path, so a person has approved
+# .github/workflows/release.yml. version.rb is owned in CODEOWNERS, so a code owner has approved
 # every release by the time this runs.
 #
 #   bin/release check     Fails if a new version can't be released. CI runs this, so a bad

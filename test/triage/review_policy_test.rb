@@ -1,41 +1,84 @@
 require "minitest/autorun"
 require_relative "../../script/review_policy"
 
+# approved? decides whether bin/review-audit lets an owned change into a release. GitHub's
+# answers are stubbed in place of gh.
 class ReviewPolicyTest < Minitest::Test
-  SENSITIVE = %w[
-    .claude/settings.json
-    .github/dependabot.yml
-    .github/workflows/ci.yml
-    .rubocop.yml
-    CLAUDE.md
-    Gemfile
-    LICENSE
-    Rakefile
-    SECURITY.md
-    app/javascript/component_library_2100/index.js
-    bin/pr-triage
-    component_library_2100.gemspec
-    config/importmap.rb
-    gemfiles/oldest.gemfile
-    lib/component_library_2100.rb
-    lib/component_library_2100/version.rb
-    lib/generators/component_library_2100/install/install_generator.rb
-    lib/tasks/component_library_2100.rake
-    script/review_policy.rb
-  ].freeze
+  HEAD = "abc123"
+  OLD = "def456"
 
-  HARMLESS = %w[
-    CHANGELOG.md
-    README.md
-    app/assets/tailwind/component_library_2100/engine.css
-    app/components/component_library_2100/button_component.rb
-    docs/lib/notes.md
-    test/components/button_component_test.rb
-  ].freeze
+  class StubbedPolicy < ReviewPolicy
+    def initialize(files:, reviews:)
+      super("acme/library", rules: [Rule.new("lib/", %w[ana raj]), Rule.new("lib/secret.rb", %w[ana]), Rule.new("config/", [])])
+      @files = files
+      @reviews = reviews
+    end
 
-  def policy = ReviewPolicy.new("acme/library")
+    def paginated(path)
+      return @files if path.end_with?("/files?per_page=100")
+      return @reviews if path.end_with?("/reviews?per_page=100")
 
-  def test_sensitive_paths = assert_equal(SENSITIVE, policy.sensitive(SENSITIVE))
+      raise "no stub for #{path}"
+    end
+  end
 
-  def test_harmless_paths = assert_empty(policy.sensitive(HARMLESS))
+  def pull_request(changed_files) = {"number" => 7, "head" => {"sha" => HEAD}, "changed_files" => changed_files}
+
+  def review(login, state, commit = HEAD, type: "User")
+    {"user" => {"login" => login, "type" => type}, "state" => state, "commit_id" => commit}
+  end
+
+  def approved?(paths, reviews, files: nil)
+    files ||= paths.map { |path| {"filename" => path} }
+    StubbedPolicy.new(files: files, reviews: reviews).approved?(pull_request(files.size))
+  end
+
+  def test_needs_nothing_when_no_owned_path_changes
+    assert approved?(%w[README.md], [])
+  end
+
+  def test_an_owner_approving_the_last_commit
+    assert approved?(%w[lib/a.rb README.md], [review("raj", "APPROVED")])
+  end
+
+  def test_an_approval_of_an_older_commit_doesnt_count
+    refute approved?(%w[lib/a.rb], [review("raj", "APPROVED", OLD)])
+  end
+
+  def test_a_reviewer_who_doesnt_own_the_path_doesnt_count
+    refute approved?(%w[lib/a.rb], [review("someone", "APPROVED")])
+    refute approved?(%w[lib/secret.rb], [review("raj", "APPROVED")])
+  end
+
+  def test_a_dismissed_approval_doesnt_count
+    refute approved?(%w[lib/a.rb], [review("raj", "DISMISSED")])
+  end
+
+  def test_changes_requested_after_an_approval_wins
+    refute approved?(%w[lib/a.rb], [review("raj", "APPROVED"), review("raj", "CHANGES_REQUESTED")])
+    assert approved?(%w[lib/a.rb], [review("raj", "APPROVED"), review("raj", "COMMENTED")])
+  end
+
+  def test_a_bot_approval_doesnt_count
+    refute approved?(%w[lib/a.rb], [review("ana", "APPROVED", type: "Bot")])
+  end
+
+  def test_every_owned_path_needs_one_of_its_own_owners
+    refute approved?(%w[lib/a.rb lib/secret.rb], [review("raj", "APPROVED")])
+    assert approved?(%w[lib/a.rb lib/secret.rb], [review("ana", "APPROVED")])
+  end
+
+  def test_a_path_owned_by_nobody_is_never_approved
+    refute approved?(%w[config/x.rb], [review("ana", "APPROVED")])
+  end
+
+  def test_a_rename_out_of_an_owned_path_counts
+    refute approved?(nil, [], files: [{"filename" => "docs/a.rb", "previous_filename" => "lib/a.rb"}])
+  end
+
+  def test_refuses_a_file_list_shorter_than_the_pr
+    policy = StubbedPolicy.new(files: [{"filename" => "README.md"}], reviews: [])
+
+    assert_raises(ReviewPolicy::Stop) { policy.approved?(pull_request(3001)) }
+  end
 end

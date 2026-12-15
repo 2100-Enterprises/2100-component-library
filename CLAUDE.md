@@ -22,13 +22,15 @@ in-process app from `test/test_helper.rb`. `Gemfile.lock` isn't committed.
 
 ## Rules
 
-- **Branches:** work on a feature branch and open a draft PR into `development`. Never push to
-  `development` directly.
+- **Branches:** work on a feature branch and open a PR into `development`, then turn on
+  auto-merge with `gh pr merge --auto --merge`. Never push to `development` directly. `gh`
+  and `git push` act as the 2100-enterprises-agent GitHub App, not as a person.
 - **Every change ships with tests** in `test/`, mirroring `app/` and `lib/`. A new component
   also needs a Lookbook preview, or `test/previews_test.rb` fails.
-- **Sensitive paths need a person.** `SENSITIVE` in `script/review_policy.rb` lists them,
-  including `.claude/` and this file. Say so in the PR description. Don't merge, and don't add
-  or remove review labels: those are a person's to do.
+- **Owned paths need a person.** A PR that changes a path in `.github/CODEOWNERS`, including
+  `.claude/` and this file, waits for a code owner's approval and merges itself after it. Say
+  so in the PR description. Don't approve, merge by hand or try to get around the ruleset:
+  those are a person's to do.
 - **Nothing reaches an app until a release.** Note user-visible changes under `## Unreleased`
   in `CHANGELOG.md`. Only a person raises the version.
 - **Pin GitHub Actions to a full commit SHA.** The repo's Actions policy requires it.

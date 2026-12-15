@@ -1,0 +1,84 @@
+#!/usr/bin/env ruby
+# Stops a release that would ship an owned change no code owner approved. The development
+# ruleset already requires that approval before a merge, so this is the second line: it still
+# holds if the ruleset is turned off or edited, which went unnoticed here once.
+#
+#   bin/review-audit   Checks every first-parent commit from the last release tag to
+#                      GITHUB_SHA. Each one that changes a CODEOWNERS path has to be the
+#                      merge of a PR whose last commit a code owner approved.
+#
+# Commits reachable from CUTOVER merged under the earlier label gate, before approvals were
+# required, so they're not checked. A rebase merge lands commits that aren't any PR's merge
+# commit, so it fails here: merge or squash instead. Anything it can't confirm stops the
+# release, and it names every blocker in one run.
+require_relative "../script/review_policy"
+
+class ReviewAudit
+  # The merge of #64, the last commit before the ruleset required code-owner approval.
+  CUTOVER = "ad64f466372503c6da252863064953c06094d014".freeze
+
+  def initialize(repository:, head:)
+    @policy = ReviewPolicy.new(repository)
+    @head = head
+  end
+
+  def run
+    base = last_release
+    commits = git("rev-list", "--first-parent", "--reverse", base ? "#{base}..#{@head}" : @head).split
+    commits.reject! { |commit| before_cutover?(commit) }
+    blockers = commits.filter_map { |commit| blocker(commit) }
+    raise ReviewPolicy::Stop, blocked_message(blockers) if blockers.any?
+
+    puts "Review audit: #{commits.size} commit(s) since #{base || "the start"} are clear."
+  end
+
+  private
+
+  # The newest release tag behind the head, or nil before the first release.
+  def last_release
+    output, status = Open3.capture2e("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", @head)
+    status.success? ? output.strip : nil
+  end
+
+  def before_cutover?(commit)
+    _, status = Open3.capture2e("git", "merge-base", "--is-ancestor", commit, CUTOVER)
+    status.success?
+  end
+
+  def blocked_message(blockers)
+    return blockers.first if blockers.one?
+
+    "#{blockers.size} changes need a code owner's approval:\n" + blockers.map { |blocker| "  - #{blocker}" }.join("\n")
+  end
+
+  # Why this commit can't be released, or nil when it can.
+  def blocker(commit)
+    paths = @policy.owned(changed(commit))
+    return if paths.empty?
+
+    pull_request = @policy.api("commits/#{commit}/pulls").find { |candidate| candidate["merge_commit_sha"] == commit }
+    return "#{commit[0, 7]} changes #{paths.join(", ")} outside a pull request." unless pull_request
+    return if @policy.approved?(pull_request)
+
+    "PR ##{pull_request.fetch("number")} changes #{paths.join(", ")} without a code owner's approval of its last commit."
+  end
+
+  # Against the first parent, or the empty tree for a root commit.
+  def changed(commit)
+    parent = git("rev-list", "--parents", "-n", "1", commit).split[1] || git("hash-object", "-t", "tree", "/dev/null").strip
+    git("diff", "--name-only", parent, commit).lines(chomp: true)
+  end
+
+  def git(*arguments)
+    @policy.run_command("git", *arguments)
+  end
+end
+
+begin
+  ReviewAudit.new(repository: ENV.fetch("GITHUB_REPOSITORY"), head: ENV.fetch("GITHUB_SHA")).run
+rescue StandardError => error
+  message = "Review audit stopped this release: #{error.message}"
+  warn message
+  File.write(ENV["GITHUB_STEP_SUMMARY"], "## Release held\n\n```\n#{message}\n```\n", mode: "a") if ENV["GITHUB_STEP_SUMMARY"]
+  exit 1
+end

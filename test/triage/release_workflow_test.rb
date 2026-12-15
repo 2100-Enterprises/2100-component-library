@@ -14,9 +14,20 @@ class ReleaseWorkflowTest < Minitest::Test
     assert_equal ["lib/component_library_2100/version.rb"], workflow.dig(true, "push", "paths")
   end
 
-  def test_publishes_only_after_ci
-    assert_equal "ci", job.fetch("needs")
+  def test_publishes_only_after_ci_and_the_review_audit
+    assert_equal %w[ci audit], job.fetch("needs")
     assert_equal "./.github/workflows/ci.yml", workflow.dig("jobs", "ci", "uses")
+  end
+
+  # The audit walks back to the last release tag, so it needs the whole history.
+  def test_the_audit_reads_full_history_and_can_write_nothing
+    audit = workflow.dig("jobs", "audit")
+    checkout = audit.fetch("steps").first
+
+    assert_equal 0, checkout.dig("with", "fetch-depth")
+    assert_equal false, checkout.dig("with", "persist-credentials")
+    assert(audit.fetch("steps").any? { |step| step["run"] == "bin/review-audit" })
+    assert_equal({"contents" => "read", "pull-requests" => "read"}, audit.fetch("permissions"))
   end
 
   def test_only_the_publish_job_can_write

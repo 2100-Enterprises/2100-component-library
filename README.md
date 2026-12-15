@@ -603,11 +603,12 @@ Checkboxes (`type: :checkbox`, names become `platforms[]`) or radios (`type: :ra
 
 ### Merging
 
-Once CI is green, `bin/pr-triage` merges a PR into `development` unless one of these applies. Nothing reaches an app until a person bumps the version.
+Agents act on GitHub as the `2100-enterprises-agent` GitHub App. An agent opens the PR into `development` and turns on auto-merge (`gh pr merge --auto --merge`). GitHub then merges it:
 
-- **It's sensitive:** it touches `lib/`, `config/`, `app/javascript/`, `.github/`, the gemspec, or another path in `SENSITIVE` in `script/review_policy.rb`. It gets the `needs-human-review` label, and the required **Human review** check stays red until a person adds `human-reviewed`. A new push takes that label off, so review again after pushing. After adding the label, wait for **Human review** to turn green, because GitHub blocks the merge until it does.
-- **It's labelled `do-not-auto-merge`:** it stays open, and **Human review** stays red until the label comes off. This includes drafts, which otherwise merge like any other PR.
-- **It's from a fork:** it never merges itself.
+- **When CI passes**, if it changes nothing in `.github/CODEOWNERS`.
+- **After a code owner approves**, if it changes an owned path: `lib/`, `config/`, `app/javascript/`, `.github/`, `.claude/`, the gemspec and the rest of that file. A push after the approval dismisses it, so review again. Whether to narrow `lib/` and `app/javascript/` is still an open decision.
+
+To hold a PR, leave auto-merge off or turn it off with `gh pr merge --disable-auto`. A PR from a fork never merges itself. GitHub won't let you approve a PR you opened, so open your own changes to owned paths through the App's `gh` (`~/.local/share/2100-agent/bin/agent/gh`) and approve them from your account. Nothing reaches an app until a person bumps the version, and `bin/review-audit` checks every owned change since the last release was approved before the release is published.
 
 ### Releasing
 
