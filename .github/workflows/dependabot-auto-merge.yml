@@ -27,10 +27,13 @@ jobs:
         with:
           app-id: ${{ secrets.AGENT_APP_ID }}
           private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
-          # Turning on auto-merge needs these two, for this repository only.
+          # Auto-merge needs contents and pull requests, for this repository only. GitHub also
+          # refuses an App merge that changes .github/workflows/, which Dependabot's action
+          # bumps do, without workflows.
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
+          permission-workflows: write
       - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

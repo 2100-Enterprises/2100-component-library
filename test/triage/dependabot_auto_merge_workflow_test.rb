@@ -32,7 +32,7 @@ class DependabotAutoMergeWorkflowTest < Minitest::Test
   def test_narrows_the_app_token
     app = job.fetch("steps").first.fetch("with")
     assert_equal "${{ github.event.repository.name }}", app.fetch("repositories")
-    assert_equal %w[permission-contents permission-pull-requests], app.keys.grep(/\Apermission-/).sort
+    assert_equal %w[permission-contents permission-pull-requests permission-workflows], app.keys.grep(/\Apermission-/).sort
   end
 
   # A merge made with GITHUB_TOKEN starts no workflows, so the App's token turns auto-merge on.
