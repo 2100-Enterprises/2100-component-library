@@ -55,3 +55,4 @@ module ComponentLibrary2100
     end
   end
 end
+# gate test: owned path, will be closed
